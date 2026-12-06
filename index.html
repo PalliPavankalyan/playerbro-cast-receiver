@@ -675,12 +675,17 @@
 
           const parts = [];
           const maxShiftPct = ((currentZoom - 1.0) / 2.0) * 100.0;
-          const shiftX = -(currentPanX * maxShiftPct);
+          const isVerticalStretch = currentMode === 'STRETCH';
+          const shiftX = isVerticalStretch ? 0.0 : -(currentPanX * maxShiftPct);
           const shiftY = -(currentPanY * maxShiftPct);
           if (Math.abs(shiftX) >= 0.05 || Math.abs(shiftY) >= 0.05) {
             parts.push('translate(' + shiftX.toFixed(2) + '%, ' + shiftY.toFixed(2) + '%)');
           }
-          parts.push('scale(' + currentZoom.toFixed(3) + ')');
+          if (isVerticalStretch) {
+            parts.push('scale(1.000, ' + currentZoom.toFixed(3) + ')');
+          } else {
+            parts.push('scale(' + currentZoom.toFixed(3) + ')');
+          }
           videoEl.style.transform = parts.join(' ');
         } catch (e) {}
       }
@@ -1070,18 +1075,28 @@
               panY: nextPanY
             }, badge, true);
           } else if (data.type === 'SET_TRANSFORM') {
+            const nextMode = data.mode !== undefined ? normalizeMode(data.mode) : currentMode;
             const nextZoom = data.zoom !== undefined ? normalizeZoom(data.zoom) : currentZoom;
             const nextPanX = data.panX !== undefined ? normalizePan(data.panX) : currentPanX;
             const nextPanY = data.panY !== undefined ? normalizePan(data.panY) : currentPanY;
             let badge = null;
-            if (data.zoom !== undefined) {
-              badge = nextZoom > 1.0 ? 'Zoom ' + Math.round(nextZoom * 100) + '%' : 'Reset View';
+            if (
+              data.mode === 'FIT' &&
+              data.zoom !== undefined && nextZoom <= 1.0 &&
+              nextPanX === 0.0 && nextPanY === 0.0 &&
+              (currentMode !== 'FIT' || currentZoom > 1.0 || currentPanX !== 0.0 || currentPanY !== 0.0)
+            ) {
+              badge = 'Reset View';
+            } else if (data.mode !== undefined && nextMode !== currentMode) {
+              badge = MODE_LABELS[nextMode] || 'Fit';
             } else if (
               (data.panX !== undefined || data.panY !== undefined) &&
               nextPanX === 0.0 && nextPanY === 0.0 &&
               (currentPanX !== 0.0 || currentPanY !== 0.0)
             ) {
               badge = 'Centered';
+            } else if (data.zoom !== undefined) {
+              badge = nextZoom > 1.0 ? 'Zoom ' + Math.round(nextZoom * 100) + '%' : (MODE_LABELS[nextMode] || 'Fit');
             }
             applyVisualState(data, badge, true);
           } else if (data.type === 'SET_SUBTITLE') {
