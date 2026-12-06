@@ -327,8 +327,6 @@
       let currentZoom = 1.0;
       let currentPanX = 0.0;
       let currentPanY = 0.0;
-      let currentRotation = 0;
-      let currentMirror = false;
 
       // Subtitle sync & styling state
       let currentSubOffsetSec = 0.0;
@@ -384,13 +382,6 @@
         return Math.round(clamped * 100) / 100;
       }
 
-      function normalizeRotation(raw) {
-        const num = parseInt(raw, 10);
-        if (!isFinite(num)) return 0;
-        const mod = ((num % 360) + 360) % 360;
-        return (mod === 90 || mod === 180 || mod === 270) ? mod : 0;
-      }
-
       function normalizeSubOffset(raw) {
         const num = typeof raw === 'number' ? raw : parseFloat(raw);
         if (!isFinite(num) || Math.abs(num) < 0.01) return 0.0;
@@ -414,8 +405,6 @@
       function needsCustomSubtitleLayer() {
         return (
           currentZoom > 1.0 ||
-          currentRotation !== 0 ||
-          currentMirror ||
           Math.abs(currentSubOffsetSec) >= 0.05 ||
           currentSubSize !== 'NORMAL' ||
           Math.abs(currentSubBgOpacity - 0.74) >= 0.02
@@ -669,8 +658,6 @@
             zoom: currentZoom,
             panX: currentPanX,
             panY: currentPanY,
-            rotation: currentRotation,
-            mirror: currentMirror,
             subOffsetSec: currentSubOffsetSec,
             subSize: currentSubSize,
             subBgOpacity: currentSubBgOpacity
@@ -681,41 +668,20 @@
       function applyVideoTransformDom() {
         try {
           videoEl.style.objectFit = MODE_TO_OBJECT_FIT[currentMode];
-          if (currentZoom <= 1.0 && currentRotation === 0 && !currentMirror) {
+          if (currentZoom <= 1.0) {
             videoEl.style.transform = 'none';
             return;
           }
 
           const parts = [];
-          if (currentZoom > 1.0) {
-            const maxShiftPct = ((currentZoom - 1.0) / 2.0) * 100.0;
-            const shiftX = -(currentPanX * maxShiftPct);
-            const shiftY = -(currentPanY * maxShiftPct);
-            if (Math.abs(shiftX) >= 0.05 || Math.abs(shiftY) >= 0.05) {
-              parts.push('translate(' + shiftX.toFixed(2) + '%, ' + shiftY.toFixed(2) + '%)');
-            }
+          const maxShiftPct = ((currentZoom - 1.0) / 2.0) * 100.0;
+          const shiftX = -(currentPanX * maxShiftPct);
+          const shiftY = -(currentPanY * maxShiftPct);
+          if (Math.abs(shiftX) >= 0.05 || Math.abs(shiftY) >= 0.05) {
+            parts.push('translate(' + shiftX.toFixed(2) + '%, ' + shiftY.toFixed(2) + '%)');
           }
-
-          let effectiveScale = currentZoom;
-          if (currentRotation === 90 || currentRotation === 270) {
-            const vw = window.innerWidth || 1920;
-            const vh = window.innerHeight || 1080;
-            if (vw > 0 && vh > 0) {
-              effectiveScale = currentZoom * (vh / vw);
-            }
-          }
-
-          if (Math.abs(effectiveScale - 1.0) >= 0.005) {
-            parts.push('scale(' + effectiveScale.toFixed(3) + ')');
-          }
-          if (currentRotation !== 0) {
-            parts.push('rotate(' + currentRotation + 'deg)');
-          }
-          if (currentMirror) {
-            parts.push('scaleX(-1)');
-          }
-
-          videoEl.style.transform = parts.length > 0 ? parts.join(' ') : 'none';
+          parts.push('scale(' + currentZoom.toFixed(3) + ')');
+          videoEl.style.transform = parts.join(' ');
         } catch (e) {}
       }
 
@@ -724,15 +690,11 @@
         const m = z > 1.0 ? 'FIT' : normalizeMode(next.mode !== undefined ? next.mode : currentMode);
         const px = z > 1.0 ? normalizePan(next.panX !== undefined ? next.panX : currentPanX) : 0.0;
         const py = z > 1.0 ? normalizePan(next.panY !== undefined ? next.panY : currentPanY) : 0.0;
-        const rot = normalizeRotation(next.rotation !== undefined ? next.rotation : currentRotation);
-        const mir = next.mirror !== undefined ? Boolean(next.mirror) : currentMirror;
 
         currentMode = m;
         currentZoom = z;
         currentPanX = px;
         currentPanY = py;
-        currentRotation = rot;
-        currentMirror = mir;
 
         applyVideoTransformDom();
         bindTextTrackListeners();
@@ -946,9 +908,7 @@
               mode: (customData && customData.aspectRatio) || 'FIT',
               zoom: customData && customData.aspectZoom != null ? customData.aspectZoom : 1.0,
               panX: customData && customData.aspectPanX != null ? customData.aspectPanX : 0.0,
-              panY: customData && customData.aspectPanY != null ? customData.aspectPanY : 0.0,
-              rotation: customData && customData.aspectRotation != null ? customData.aspectRotation : 0,
-              mirror: customData && customData.aspectMirror != null ? Boolean(customData.aspectMirror) : false
+              panY: customData && customData.aspectPanY != null ? customData.aspectPanY : 0.0
             }, null, true);
           } catch (e) {
             // Never block media loading
@@ -1048,7 +1008,7 @@
         idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
         currentSubOffsetSec = 0.0;
-        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0, rotation: 0, mirror: false }, null, true);
+        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0 }, null, true);
       });
 
       playerManager.addEventListener(EventType.MEDIA_FINISHED, function () {
@@ -1058,7 +1018,7 @@
         idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
         currentSubOffsetSec = 0.0;
-        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0, rotation: 0, mirror: false }, null, true);
+        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0 }, null, true);
       });
 
       context.addEventListener(
@@ -1091,15 +1051,17 @@
             }, z > 1.0 ? 'Zoom ' + pct + '%' : (MODE_LABELS[currentMode] || 'Fit'), true);
           } else if (data.type === 'SET_TRANSFORM') {
             const nextZoom = data.zoom !== undefined ? normalizeZoom(data.zoom) : currentZoom;
-            const nextRot = data.rotation !== undefined ? normalizeRotation(data.rotation) : currentRotation;
-            const nextMirror = data.mirror !== undefined ? Boolean(data.mirror) : currentMirror;
+            const nextPanX = data.panX !== undefined ? normalizePan(data.panX) : currentPanX;
+            const nextPanY = data.panY !== undefined ? normalizePan(data.panY) : currentPanY;
             let badge = null;
-            if (data.rotation !== undefined && nextRot !== currentRotation) {
-              badge = 'Rotate ' + nextRot + '°';
-            } else if (data.mirror !== undefined && nextMirror !== currentMirror) {
-              badge = nextMirror ? 'Mirror On' : 'Mirror Off';
-            } else if (data.zoom !== undefined) {
+            if (data.zoom !== undefined) {
               badge = nextZoom > 1.0 ? 'Zoom ' + Math.round(nextZoom * 100) + '%' : 'Reset View';
+            } else if (
+              (data.panX !== undefined || data.panY !== undefined) &&
+              nextPanX === 0.0 && nextPanY === 0.0 &&
+              (currentPanX !== 0.0 || currentPanY !== 0.0)
+            ) {
+              badge = 'Centered';
             }
             applyVisualState(data, badge, true);
           } else if (data.type === 'SET_SUBTITLE') {
