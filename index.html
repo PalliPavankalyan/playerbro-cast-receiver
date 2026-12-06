@@ -17,6 +17,7 @@
       height: 100%;
       overflow: hidden;
       background: #000000;
+      outline: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       color: #ffffff;
     }
@@ -258,7 +259,7 @@
     }
   </style>
 </head>
-<body>
+<body tabindex="0">
   <video id="player"></video>
   <div id="subtitle-overlay"></div>
 
@@ -326,13 +327,22 @@
       let pendingSeekDeltaSec = 0;
       let seekDispatchTimer = null;
       let pendingSeekClearTimer = null;
-      let lastKeyActionMs = 0;
+      let lastToggleActionMs = 0;
 
       const context = cast.framework.CastReceiverContext.getInstance();
       const playerManager = context.getPlayerManager();
       const EventType = cast.framework.events.EventType;
       const PlayerState = cast.framework.messages.PlayerState;
       const StreamType = cast.framework.messages.StreamType;
+
+      function focusReceiver() {
+        try {
+          window.focus();
+          if (document.body && typeof document.body.focus === 'function') {
+            document.body.focus();
+          }
+        } catch (e) {}
+      }
 
       function normalizeMode(raw) {
         if (typeof raw !== 'string') return 'FIT';
@@ -393,6 +403,19 @@
           }
         } catch (e) {}
         return 'PlayerBro';
+      }
+
+      function hasActiveMedia() {
+        try {
+          const state = playerManager.getPlayerState();
+          return (
+            state === PlayerState.PLAYING ||
+            state === PlayerState.PAUSED ||
+            state === PlayerState.BUFFERING
+          );
+        } catch (e) {
+          return false;
+        }
       }
 
       function updateHudContents(overridePosSec) {
@@ -618,15 +641,44 @@
         } catch (e) {}
       }
 
-      // TV Remote DPAD handling with debounced + accumulated seek
+      function requestPlay() {
+        try {
+          if (!hasActiveMedia()) return;
+          playerManager.play();
+          setHudVisible(true, 2500);
+        } catch (e) {}
+      }
+
+      function requestPause() {
+        try {
+          if (!hasActiveMedia()) return;
+          playerManager.pause();
+          setHudVisible(true, 0);
+        } catch (e) {}
+      }
+
+      function togglePlayPause() {
+        try {
+          if (!hasActiveMedia()) return;
+          const now = Date.now();
+          if (now - lastToggleActionMs < 300) return;
+          lastToggleActionMs = now;
+
+          const state = playerManager.getPlayerState();
+          const isCurrentlyPaused = state === PlayerState.PAUSED || videoEl.paused;
+          if (isCurrentlyPaused) {
+            requestPlay();
+          } else {
+            requestPause();
+          }
+        } catch (e) {}
+      }
+
       function seekByDelta(deltaSec) {
         try {
+          if (!hasActiveMedia()) return;
           if (isLiveMedia()) {
             setHudVisible(true, 2500);
-            return;
-          }
-          const state = playerManager.getPlayerState();
-          if (state !== PlayerState.PLAYING && state !== PlayerState.PAUSED && state !== PlayerState.BUFFERING) {
             return;
           }
           const dur = playerManager.getDurationSec();
@@ -664,38 +716,56 @@
         } catch (e) {}
       }
 
-      document.addEventListener('keydown', function (event) {
+      // Universal TV Remote handler (Sony BRAVIA, Android TV, Google TV, Samsung, TCL, Xiaomi)
+      window.addEventListener('keydown', function (event) {
         try {
           const key = event.key;
           const code = event.keyCode;
-          const now = Date.now();
 
-          if (key === 'Enter' || key === ' ' || code === 13 || code === 32) {
-            if (now - lastKeyActionMs < 200) return;
-            lastKeyActionMs = now;
+          if (
+            key === 'Enter' || key === 'Select' || key === ' ' ||
+            key === 'MediaPlayPause' || key === 'PlayPause' ||
+            code === 13 || code === 23 || code === 32 || code === 179 || code === 85
+          ) {
             event.preventDefault();
-            const state = playerManager.getPlayerState();
-            if (state === PlayerState.PLAYING) {
-              playerManager.pause();
-            } else if (state === PlayerState.PAUSED) {
-              playerManager.play();
-              setHudVisible(true, 2500);
-            }
-          } else if (key === 'ArrowRight' || code === 39) {
+            event.stopPropagation();
+            togglePlayPause();
+          } else if (key === 'MediaPlay' || code === 415 || code === 126) {
             event.preventDefault();
+            event.stopPropagation();
+            requestPlay();
+          } else if (key === 'MediaPause' || code === 19 || code === 127) {
+            event.preventDefault();
+            event.stopPropagation();
+            requestPause();
+          } else if (
+            key === 'ArrowRight' || key === 'MediaFastForward' ||
+            code === 39 || code === 417 || code === 228 || code === 90
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
             seekByDelta(10);
-          } else if (key === 'ArrowLeft' || code === 37) {
+          } else if (
+            key === 'ArrowLeft' || key === 'MediaRewind' ||
+            code === 37 || code === 412 || code === 227 || code === 89
+          ) {
             event.preventDefault();
+            event.stopPropagation();
             seekByDelta(-10);
+          } else if (key === 'MediaStop' || code === 413 || code === 86) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof playerManager.stop === 'function') {
+              playerManager.stop();
+            }
           } else if (key === 'ArrowUp' || key === 'ArrowDown' || code === 38 || code === 40) {
             event.preventDefault();
-            const state = playerManager.getPlayerState();
-            if (state === PlayerState.PLAYING || state === PlayerState.PAUSED) {
+            if (hasActiveMedia()) {
               setHudVisible(true, 3000);
             }
           }
         } catch (e) {}
-      });
+      }, true);
 
       // Reset to FIT + 1.0x on new loads (or honor customData.aspectRatio / aspectZoom),
       // and ALWAYS return loadRequestData so CAF never stalls.
@@ -730,6 +800,7 @@
       });
 
       playerManager.addEventListener(EventType.PLAYER_LOAD_COMPLETE, function () {
+        focusReceiver();
         bindTextTrackListeners();
         syncOverlayWithState(playerManager.getPlayerState());
         setHudVisible(true, 3000);
@@ -841,16 +912,18 @@
         } catch (e) {}
       });
 
+      const playbackConfig = new cast.framework.PlaybackConfig();
+      playbackConfig.autoResumeDuration = 3;
+
       const options = new cast.framework.CastReceiverOptions();
       options.mediaElement = videoEl;
+      options.playbackConfig = playbackConfig;
       options.supportedCommands = cast.framework.messages.Command.ALL_BASIC_MEDIA;
       options.customNamespaces = {};
       options.customNamespaces[ASPECT_NAMESPACE] = cast.framework.system.MessageType.JSON;
 
       context.start(options);
-      try {
-        window.focus();
-      } catch (e) {}
+      focusReceiver();
     })();
   </script>
 </body>
