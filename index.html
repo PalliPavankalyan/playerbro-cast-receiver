@@ -35,11 +35,12 @@
       object-fit: contain;
       transform-origin: center center;
       transform: none;
+      transition: transform 0.12s ease-out;
     }
 
     #player::cue {
       color: #ffffff;
-      background-color: rgba(0, 0, 0, 0.72);
+      background-color: rgba(0, 0, 0, 0.74);
       font-size: 4.2vh;
       line-height: 1.35;
       text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
@@ -80,7 +81,7 @@
       color: #ffffff;
       font-size: 4.2vh;
       line-height: 1.35;
-      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
       white-space: pre-wrap;
     }
 
@@ -301,6 +302,12 @@
         FILL: 'Fill',
         STRETCH: 'Stretch'
       };
+      const SUB_SIZE_VH = {
+        SMALL: '3.2vh',
+        NORMAL: '4.2vh',
+        LARGE: '5.2vh',
+        XL: '6.2vh'
+      };
 
       const videoEl = document.getElementById('player');
       const subtitleOverlay = document.getElementById('subtitle-overlay');
@@ -315,12 +322,25 @@
       const spinnerEl = document.getElementById('buffering-spinner');
       const badgeEl = document.getElementById('mode-badge');
 
+      // Video transform state
       let currentMode = 'FIT';
       let currentZoom = 1.0;
+      let currentPanX = 0.0;
+      let currentPanY = 0.0;
+      let currentRotation = 0;
+      let currentMirror = false;
+
+      // Subtitle sync & styling state
+      let currentSubOffsetSec = 0.0;
+      let currentSubSize = 'NORMAL';
+      let currentSubBgOpacity = 0.74;
+      let lastRenderedSubKey = '';
+
       let badgeTimer = null;
       let hudHideTimer = null;
       let hudVisible = false;
       let lastTimeRenderMs = 0;
+      let lastSubRenderMs = 0;
 
       // Debounced + accumulated TV-remote seek state
       let pendingSeekTargetSec = null;
@@ -355,6 +375,51 @@
         if (!isFinite(num) || num <= 1.005) return 1.0;
         const clamped = Math.min(1.5, Math.max(1.0, num));
         return Math.round(clamped * 100) / 100;
+      }
+
+      function normalizePan(raw) {
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        if (!isFinite(num) || Math.abs(num) < 0.005) return 0.0;
+        const clamped = Math.min(1.0, Math.max(-1.0, num));
+        return Math.round(clamped * 100) / 100;
+      }
+
+      function normalizeRotation(raw) {
+        const num = parseInt(raw, 10);
+        if (!isFinite(num)) return 0;
+        const mod = ((num % 360) + 360) % 360;
+        return (mod === 90 || mod === 180 || mod === 270) ? mod : 0;
+      }
+
+      function normalizeSubOffset(raw) {
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        if (!isFinite(num) || Math.abs(num) < 0.01) return 0.0;
+        const clamped = Math.min(10.0, Math.max(-10.0, num));
+        return Math.round(clamped * 10) / 10;
+      }
+
+      function normalizeSubSize(raw) {
+        if (typeof raw !== 'string') return 'NORMAL';
+        const upper = raw.trim().toUpperCase();
+        return Object.prototype.hasOwnProperty.call(SUB_SIZE_VH, upper) ? upper : 'NORMAL';
+      }
+
+      function normalizeSubBgOpacity(raw) {
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        if (!isFinite(num)) return 0.74;
+        const clamped = Math.min(1.0, Math.max(0.0, num));
+        return Math.round(clamped * 100) / 100;
+      }
+
+      function needsCustomSubtitleLayer() {
+        return (
+          currentZoom > 1.0 ||
+          currentRotation !== 0 ||
+          currentMirror ||
+          Math.abs(currentSubOffsetSec) >= 0.05 ||
+          currentSubSize !== 'NORMAL' ||
+          Math.abs(currentSubBgOpacity - 0.74) >= 0.02
+        );
       }
 
       function clearPendingSeek() {
@@ -485,15 +550,16 @@
       function clearCustomSubtitles() {
         try {
           videoEl.classList.remove('custom-subs');
+          lastRenderedSubKey = '';
           while (subtitleOverlay.firstChild) {
             subtitleOverlay.removeChild(subtitleOverlay.firstChild);
           }
         } catch (e) {}
       }
 
-      function renderSafeSubtitles() {
+      function renderSafeSubtitles(force) {
         try {
-          if (currentZoom <= 1.0) {
+          if (!needsCustomSubtitleLayer()) {
             clearCustomSubtitles();
             return;
           }
@@ -505,17 +571,25 @@
 
           const lines = [];
           let hasShowingTrack = false;
+          const useTimeShift = Math.abs(currentSubOffsetSec) >= 0.05;
+          const adjustedTime = (isFinite(videoEl.currentTime) ? videoEl.currentTime : 0) - currentSubOffsetSec;
+
           for (let i = 0; i < tracks.length; i++) {
             const track = tracks[i];
             if (track && track.mode === 'showing') {
               hasShowingTrack = true;
-              const cues = track.activeCues;
-              if (cues && cues.length > 0) {
-                for (let j = 0; j < cues.length; j++) {
-                  const cueText = stripVttTags(cues[j] && cues[j].text);
-                  if (cueText) {
-                    lines.push(cueText);
+              if (useTimeShift && track.cues && track.cues.length > 0) {
+                for (let j = 0; j < track.cues.length; j++) {
+                  const cue = track.cues[j];
+                  if (cue && cue.startTime <= adjustedTime && cue.endTime >= adjustedTime) {
+                    const cueText = stripVttTags(cue.text);
+                    if (cueText) lines.push(cueText);
                   }
+                }
+              } else if (track.activeCues && track.activeCues.length > 0) {
+                for (let j = 0; j < track.activeCues.length; j++) {
+                  const cueText = stripVttTags(track.activeCues[j] && track.activeCues[j].text);
+                  if (cueText) lines.push(cueText);
                 }
               }
             }
@@ -527,12 +601,22 @@
           }
 
           videoEl.classList.add('custom-subs');
+          const fontSize = SUB_SIZE_VH[currentSubSize] || '4.2vh';
+          const bgColor = 'rgba(0, 0, 0, ' + currentSubBgOpacity.toFixed(2) + ')';
+          const renderKey = fontSize + '|' + bgColor + '|' + lines.join('\n');
+          if (!force && renderKey === lastRenderedSubKey) {
+            return;
+          }
+          lastRenderedSubKey = renderKey;
+
           while (subtitleOverlay.firstChild) {
             subtitleOverlay.removeChild(subtitleOverlay.firstChild);
           }
           for (let k = 0; k < lines.length; k++) {
             const lineEl = document.createElement('div');
             lineEl.className = 'subtitle-line';
+            lineEl.style.fontSize = fontSize;
+            lineEl.style.backgroundColor = bgColor;
             lineEl.textContent = lines[k];
             subtitleOverlay.appendChild(lineEl);
           }
@@ -549,10 +633,12 @@
             const track = tracks[i];
             if (track && !track.__pbBound) {
               track.__pbBound = true;
-              track.addEventListener('cuechange', renderSafeSubtitles);
+              track.addEventListener('cuechange', function () {
+                renderSafeSubtitles(false);
+              });
             }
           }
-          renderSafeSubtitles();
+          renderSafeSubtitles(true);
         } catch (e) {}
       }
 
@@ -580,35 +666,106 @@
           context.sendCustomMessage(ASPECT_NAMESPACE, senderId, {
             type: 'STATE',
             mode: currentMode,
-            zoom: currentZoom
+            zoom: currentZoom,
+            panX: currentPanX,
+            panY: currentPanY,
+            rotation: currentRotation,
+            mirror: currentMirror,
+            subOffsetSec: currentSubOffsetSec,
+            subSize: currentSubSize,
+            subBgOpacity: currentSubBgOpacity
           });
         } catch (e) {}
       }
 
-      function applyAspectState(mode, zoom, showOsd, notifySenders) {
-        const normalizedZoom = normalizeZoom(zoom);
-        const normalizedMode = normalizedZoom > 1.0 ? 'FIT' : normalizeMode(mode);
-
-        currentMode = normalizedMode;
-        currentZoom = normalizedZoom;
-
+      function applyVideoTransformDom() {
         try {
-          videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalizedMode];
-          videoEl.style.transform = normalizedZoom > 1.0
-            ? 'scale(' + normalizedZoom.toFixed(2) + ')'
-            : 'none';
+          videoEl.style.objectFit = MODE_TO_OBJECT_FIT[currentMode];
+          if (currentZoom <= 1.0 && currentRotation === 0 && !currentMirror) {
+            videoEl.style.transform = 'none';
+            return;
+          }
+
+          const parts = [];
+          if (currentZoom > 1.0) {
+            const maxShiftPct = ((currentZoom - 1.0) / 2.0) * 100.0;
+            const shiftX = -(currentPanX * maxShiftPct);
+            const shiftY = -(currentPanY * maxShiftPct);
+            if (Math.abs(shiftX) >= 0.05 || Math.abs(shiftY) >= 0.05) {
+              parts.push('translate(' + shiftX.toFixed(2) + '%, ' + shiftY.toFixed(2) + '%)');
+            }
+          }
+
+          let effectiveScale = currentZoom;
+          if (currentRotation === 90 || currentRotation === 270) {
+            const vw = window.innerWidth || 1920;
+            const vh = window.innerHeight || 1080;
+            if (vw > 0 && vh > 0) {
+              effectiveScale = currentZoom * (vh / vw);
+            }
+          }
+
+          if (Math.abs(effectiveScale - 1.0) >= 0.005) {
+            parts.push('scale(' + effectiveScale.toFixed(3) + ')');
+          }
+          if (currentRotation !== 0) {
+            parts.push('rotate(' + currentRotation + 'deg)');
+          }
+          if (currentMirror) {
+            parts.push('scaleX(-1)');
+          }
+
+          videoEl.style.transform = parts.length > 0 ? parts.join(' ') : 'none';
         } catch (e) {}
+      }
+
+      function applyVisualState(next, osdLabel, notifySenders) {
+        const z = normalizeZoom(next.zoom !== undefined ? next.zoom : currentZoom);
+        const m = z > 1.0 ? 'FIT' : normalizeMode(next.mode !== undefined ? next.mode : currentMode);
+        const px = z > 1.0 ? normalizePan(next.panX !== undefined ? next.panX : currentPanX) : 0.0;
+        const py = z > 1.0 ? normalizePan(next.panY !== undefined ? next.panY : currentPanY) : 0.0;
+        const rot = normalizeRotation(next.rotation !== undefined ? next.rotation : currentRotation);
+        const mir = next.mirror !== undefined ? Boolean(next.mirror) : currentMirror;
+
+        currentMode = m;
+        currentZoom = z;
+        currentPanX = px;
+        currentPanY = py;
+        currentRotation = rot;
+        currentMirror = mir;
+
+        applyVideoTransformDom();
+        bindTextTrackListeners();
+
+        if (osdLabel) {
+          showBadge(osdLabel);
+        }
+        if (notifySenders) {
+          broadcastState(undefined);
+        }
+      }
+
+      function applySubtitleState(next, showOsd, notifySenders) {
+        if (next.offsetSec !== undefined) {
+          currentSubOffsetSec = normalizeSubOffset(next.offsetSec);
+        }
+        if (next.size !== undefined) {
+          currentSubSize = normalizeSubSize(next.size);
+        }
+        if (next.bgOpacity !== undefined) {
+          currentSubBgOpacity = normalizeSubBgOpacity(next.bgOpacity);
+        }
 
         bindTextTrackListeners();
 
         if (showOsd) {
-          const pct = Math.round(normalizedZoom * 100);
-          const label = normalizedZoom > 1.0
-            ? 'Zoom ' + pct + '%'
-            : (MODE_LABELS[normalizedMode] || 'Fit');
-          showBadge(label);
+          if (next.offsetSec !== undefined) {
+            const sign = currentSubOffsetSec > 0 ? '+' : '';
+            showBadge('Sub ' + sign + currentSubOffsetSec.toFixed(1) + 's');
+          } else {
+            showBadge('Subtitles Updated');
+          }
         }
-
         if (notifySenders) {
           broadcastState(undefined);
         }
@@ -716,7 +873,6 @@
         } catch (e) {}
       }
 
-      // Universal TV Remote handler (Sony BRAVIA, Android TV, Google TV, Samsung, TCL, Xiaomi)
       window.addEventListener('keydown', function (event) {
         try {
           const key = event.key;
@@ -767,8 +923,12 @@
         } catch (e) {}
       }, true);
 
-      // Reset to FIT + 1.0x on new loads (or honor customData.aspectRatio / aspectZoom),
-      // and ALWAYS return loadRequestData so CAF never stalls.
+      window.addEventListener('resize', function () {
+        applyVideoTransformDom();
+      });
+
+      // Reset visual transform & subtitle offset on new loads (or honor customData on same-video reload),
+      // while preserving TV subtitle font size & background preference across videos.
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
@@ -779,9 +939,17 @@
               loadRequestData &&
               loadRequestData.media &&
               loadRequestData.media.customData;
-            const customRatio = customData && customData.aspectRatio;
-            const customZoom = customData && customData.aspectZoom;
-            applyAspectState(customRatio || 'FIT', customZoom != null ? customZoom : 1.0, false, true);
+            currentSubOffsetSec = normalizeSubOffset(
+              customData && customData.subOffsetSec != null ? customData.subOffsetSec : 0.0
+            );
+            applyVisualState({
+              mode: (customData && customData.aspectRatio) || 'FIT',
+              zoom: customData && customData.aspectZoom != null ? customData.aspectZoom : 1.0,
+              panX: customData && customData.aspectPanX != null ? customData.aspectPanX : 0.0,
+              panY: customData && customData.aspectPanY != null ? customData.aspectPanY : 0.0,
+              rotation: customData && customData.aspectRotation != null ? customData.aspectRotation : 0,
+              mirror: customData && customData.aspectMirror != null ? Boolean(customData.aspectMirror) : false
+            }, null, true);
           } catch (e) {
             // Never block media loading
           }
@@ -823,6 +991,7 @@
           pendingSeekTargetSec = null;
           pendingSeekDeltaSec = 0;
         }
+        renderSafeSubtitles(false);
         if (hudVisible) {
           setHudVisible(true, 2600);
         }
@@ -840,11 +1009,15 @@
       });
 
       playerManager.addEventListener(EventType.TIME_UPDATE, function () {
-        if (!hudVisible) return;
         const now = Date.now();
-        if (now - lastTimeRenderMs < 250) return;
-        lastTimeRenderMs = now;
-        updateHudContents();
+        if (hudVisible && now - lastTimeRenderMs >= 250) {
+          lastTimeRenderMs = now;
+          updateHudContents();
+        }
+        if (Math.abs(currentSubOffsetSec) >= 0.05 && now - lastSubRenderMs >= 150) {
+          lastSubRenderMs = now;
+          renderSafeSubtitles(false);
+        }
       });
 
       playerManager.addEventListener(EventType.TRACKS_CHANGED, function () {
@@ -874,7 +1047,8 @@
         setHudVisible(false, 0);
         idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
-        applyAspectState('FIT', 1.0, false, true);
+        currentSubOffsetSec = 0.0;
+        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0, rotation: 0, mirror: false }, null, true);
       });
 
       playerManager.addEventListener(EventType.MEDIA_FINISHED, function () {
@@ -883,7 +1057,8 @@
         setHudVisible(false, 0);
         idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
-        applyAspectState('FIT', 1.0, false, true);
+        currentSubOffsetSec = 0.0;
+        applyVisualState({ mode: 'FIT', zoom: 1.0, panX: 0.0, panY: 0.0, rotation: 0, mirror: false }, null, true);
       });
 
       context.addEventListener(
@@ -902,10 +1077,33 @@
             : (event.data || {});
 
           if (data.type === 'SET_MODE') {
-            applyAspectState(data.mode, data.zoom != null ? data.zoom : 1.0, true, true);
+            const z = data.zoom != null ? normalizeZoom(data.zoom) : 1.0;
+            const m = normalizeMode(data.mode);
+            applyVisualState({ mode: m, zoom: z, panX: 0.0, panY: 0.0 }, MODE_LABELS[m] || 'Fit', true);
           } else if (data.type === 'SET_ZOOM') {
             const z = normalizeZoom(data.zoom);
-            applyAspectState(z > 1.0 ? 'FIT' : currentMode, z, true, true);
+            const pct = Math.round(z * 100);
+            applyVisualState({
+              mode: z > 1.0 ? 'FIT' : currentMode,
+              zoom: z,
+              panX: data.panX !== undefined ? data.panX : currentPanX,
+              panY: data.panY !== undefined ? data.panY : currentPanY
+            }, z > 1.0 ? 'Zoom ' + pct + '%' : (MODE_LABELS[currentMode] || 'Fit'), true);
+          } else if (data.type === 'SET_TRANSFORM') {
+            const nextZoom = data.zoom !== undefined ? normalizeZoom(data.zoom) : currentZoom;
+            const nextRot = data.rotation !== undefined ? normalizeRotation(data.rotation) : currentRotation;
+            const nextMirror = data.mirror !== undefined ? Boolean(data.mirror) : currentMirror;
+            let badge = null;
+            if (data.rotation !== undefined && nextRot !== currentRotation) {
+              badge = 'Rotate ' + nextRot + '°';
+            } else if (data.mirror !== undefined && nextMirror !== currentMirror) {
+              badge = nextMirror ? 'Mirror On' : 'Mirror Off';
+            } else if (data.zoom !== undefined) {
+              badge = nextZoom > 1.0 ? 'Zoom ' + Math.round(nextZoom * 100) + '%' : 'Reset View';
+            }
+            applyVisualState(data, badge, true);
+          } else if (data.type === 'SET_SUBTITLE') {
+            applySubtitleState(data, true, true);
           } else if (data.type === 'GET_STATE') {
             broadcastState(event.senderId);
           }
