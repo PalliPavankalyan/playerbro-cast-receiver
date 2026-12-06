@@ -687,7 +687,7 @@
 
       function applyVisualState(next, osdLabel, notifySenders) {
         const z = normalizeZoom(next.zoom !== undefined ? next.zoom : currentZoom);
-        const m = z > 1.0 ? 'FIT' : normalizeMode(next.mode !== undefined ? next.mode : currentMode);
+        const m = normalizeMode(next.mode !== undefined ? next.mode : currentMode);
         const px = z > 1.0 ? normalizePan(next.panX !== undefined ? next.panX : currentPanX) : 0.0;
         const py = z > 1.0 ? normalizePan(next.panY !== undefined ? next.panY : currentPanY) : 0.0;
 
@@ -1037,18 +1037,38 @@
             : (event.data || {});
 
           if (data.type === 'SET_MODE') {
-            const z = data.zoom != null ? normalizeZoom(data.zoom) : 1.0;
+            const hasExplicitZoom = data.zoom != null;
+            const z = hasExplicitZoom ? normalizeZoom(data.zoom) : currentZoom;
             const m = normalizeMode(data.mode);
-            applyVisualState({ mode: m, zoom: z, panX: 0.0, panY: 0.0 }, MODE_LABELS[m] || 'Fit', true);
+            applyVisualState({
+              mode: m,
+              zoom: z,
+              panX: hasExplicitZoom && z <= 1.0 ? 0.0 : currentPanX,
+              panY: hasExplicitZoom && z <= 1.0 ? 0.0 : currentPanY
+            }, MODE_LABELS[m] || 'Fit', true);
           } else if (data.type === 'SET_ZOOM') {
             const z = normalizeZoom(data.zoom);
+            const m = data.mode !== undefined ? normalizeMode(data.mode) : currentMode;
+            const nextPanX = data.panX !== undefined ? normalizePan(data.panX) : currentPanX;
+            const nextPanY = data.panY !== undefined ? normalizePan(data.panY) : currentPanY;
             const pct = Math.round(z * 100);
+            let badge;
+            if (z <= 1.0) {
+              badge = MODE_LABELS[m] || 'Fit';
+            } else if (Math.abs(z - currentZoom) < 0.005 && nextPanY !== currentPanY) {
+              if (nextPanY >= 0.95) badge = 'Crop Top';
+              else if (nextPanY <= -0.95) badge = 'Crop Bottom';
+              else if (Math.abs(nextPanY) < 0.05 && Math.abs(nextPanX) < 0.05) badge = 'Centered';
+              else badge = 'Zoom ' + pct + '%';
+            } else {
+              badge = 'Zoom ' + pct + '%';
+            }
             applyVisualState({
-              mode: z > 1.0 ? 'FIT' : currentMode,
+              mode: m,
               zoom: z,
-              panX: data.panX !== undefined ? data.panX : currentPanX,
-              panY: data.panY !== undefined ? data.panY : currentPanY
-            }, z > 1.0 ? 'Zoom ' + pct + '%' : (MODE_LABELS[currentMode] || 'Fit'), true);
+              panX: nextPanX,
+              panY: nextPanY
+            }, badge, true);
           } else if (data.type === 'SET_TRANSFORM') {
             const nextZoom = data.zoom !== undefined ? normalizeZoom(data.zoom) : currentZoom;
             const nextPanX = data.panX !== undefined ? normalizePan(data.panX) : currentPanX;
