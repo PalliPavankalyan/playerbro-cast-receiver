@@ -1,14 +1,271 @@
+
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>PlayerBro Cast Test</title>
+  <title>PlayerBro</title>
   <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000000;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #ffffff;
+    }
+
+    #player {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      object-fit: contain;
+    }
+
+    #player::cue {
+      color: #ffffff;
+      background-color: rgba(0, 0, 0, 0.72);
+      font-size: 4.2vh;
+      line-height: 1.35;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+    }
+
+    #idle-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #111827 0%, #000000 75%);
+      transition: opacity 0.25s ease;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    #idle-overlay.hidden {
+      opacity: 0;
+    }
+
+    #idle-title {
+      font-size: 48px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      margin: 0;
+    }
+
+    #idle-subtitle {
+      font-size: 20px;
+      color: rgba(255, 255, 255, 0.7);
+      margin-top: 10px;
+    }
+
+    #buffering-spinner {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 56px;
+      height: 56px;
+      margin: -28px 0 0 -28px;
+      border: 4px solid rgba(255, 255, 255, 0.22);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin 0.85s linear infinite;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    #buffering-spinner.visible {
+      opacity: 1;
+    }
+
+    #mode-badge {
+      position: fixed;
+      top: 36px;
+      right: 48px;
+      padding: 10px 20px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    #mode-badge.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body>
-  <cast-media-player></cast-media-player>
+  <video id="player"></video>
+
+  <div id="idle-overlay">
+    <h1 id="idle-title">PlayerBro</h1>
+    <div id="idle-subtitle">Ready to cast</div>
+  </div>
+
+  <div id="buffering-spinner"></div>
+  <div id="mode-badge"></div>
+
   <script>
-    cast.framework.CastReceiverContext.getInstance().start();
+    (function () {
+      const ASPECT_NAMESPACE = 'urn:x-cast:com.playbro.palli.aspect';
+      const MODE_TO_OBJECT_FIT = {
+        FIT: 'contain',
+        FILL: 'cover',
+        STRETCH: 'fill'
+      };
+      const MODE_LABELS = {
+        FIT: 'Fit',
+        FILL: 'Fill',
+        STRETCH: 'Stretch'
+      };
+
+      const videoEl = document.getElementById('player');
+      const idleOverlay = document.getElementById('idle-overlay');
+      const spinnerEl = document.getElementById('buffering-spinner');
+      const badgeEl = document.getElementById('mode-badge');
+
+      let currentMode = 'FIT';
+      let badgeTimer = null;
+
+      const context = cast.framework.CastReceiverContext.getInstance();
+      const playerManager = context.getPlayerManager();
+
+      function normalizeMode(raw) {
+        if (typeof raw !== 'string') return 'FIT';
+        const upper = raw.trim().toUpperCase();
+        return Object.prototype.hasOwnProperty.call(MODE_TO_OBJECT_FIT, upper) ? upper : 'FIT';
+      }
+
+      function showBadge(mode) {
+        badgeEl.textContent = MODE_LABELS[mode] || 'Fit';
+        badgeEl.classList.add('visible');
+        if (badgeTimer) clearTimeout(badgeTimer);
+        badgeTimer = setTimeout(function () {
+          badgeEl.classList.remove('visible');
+        }, 1500);
+      }
+
+      function broadcastState(senderId) {
+        try {
+          context.sendCustomMessage(ASPECT_NAMESPACE, senderId, {
+            type: 'STATE',
+            mode: currentMode
+          });
+        } catch (e) {
+          // Ignore if no sender is connected yet
+        }
+      }
+
+      function applyAspectMode(mode, showOsd, notifySenders) {
+        const normalized = normalizeMode(mode);
+        currentMode = normalized;
+        videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalized];
+        if (showOsd) {
+          showBadge(normalized);
+        }
+        if (notifySenders) {
+          broadcastState(undefined);
+        }
+      }
+
+      // Reset aspect ratio to FIT on every new media load
+      playerManager.setMessageInterceptor(
+        cast.framework.messages.MessageType.LOAD,
+        function (loadRequestData) {
+          applyAspectMode('FIT', false, true);
+          return loadRequestData;
+        }
+      );
+
+      // Update idle & buffering UI cleanly
+      playerManager.addEventListener(
+        cast.framework.events.EventType.PLAYER_LOADING,
+        function () {
+          idleOverlay.classList.add('hidden');
+          spinnerEl.classList.add('visible');
+        }
+      );
+
+      playerManager.addEventListener(
+        cast.framework.events.EventType.PLAYING,
+        function () {
+          idleOverlay.classList.add('hidden');
+          spinnerEl.classList.remove('visible');
+        }
+      );
+
+      playerManager.addEventListener(
+        cast.framework.events.EventType.PAUSE,
+        function () {
+          idleOverlay.classList.add('hidden');
+          spinnerEl.classList.remove('visible');
+        }
+      );
+
+      playerManager.addEventListener(
+        cast.framework.events.EventType.BUFFERING,
+        function (event) {
+          if (event && event.isBuffering) {
+            spinnerEl.classList.add('visible');
+          } else {
+            spinnerEl.classList.remove('visible');
+          }
+        }
+      );
+
+      playerManager.addEventListener(
+        cast.framework.events.EventType.MEDIA_FINISHED,
+        function () {
+          spinnerEl.classList.remove('visible');
+          idleOverlay.classList.remove('hidden');
+          applyAspectMode('FIT', false, true);
+        }
+      );
+
+      // Handle aspect ratio commands & reconnect sync from PlayerBro sender
+      context.addCustomMessageListener(ASPECT_NAMESPACE, function (event) {
+        try {
+          const data = typeof event.data === 'string'
+            ? JSON.parse(event.data)
+            : (event.data || {});
+
+          if (data.type === 'SET_MODE') {
+            applyAspectMode(data.mode, true, true);
+          } else if (data.type === 'GET_STATE') {
+            broadcastState(event.senderId);
+          }
+        } catch (e) {
+          // Ignore malformed payloads
+        }
+      });
+
+      const options = new cast.framework.CastReceiverOptions();
+      options.mediaElement = videoEl;
+      options.customNamespaces = {};
+      options.customNamespaces[ASPECT_NAMESPACE] = cast.framework.system.MessageType.JSON;
+
+      context.start(options);
+    })();
   </script>
 </body>
 </html>
