@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="en">
 <head>
@@ -9,8 +8,8 @@
     html, body {
       margin: 0;
       padding: 0;
-      width: 100vw;
-      height: 100vh;
+      width: 100%;
+      height: 100%;
       overflow: hidden;
       background: #000000;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -19,9 +18,13 @@
 
     #player {
       position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
       background: #000000;
       object-fit: contain;
     }
@@ -36,12 +39,16 @@
 
     #idle-overlay {
       position: fixed;
-      inset: 0;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       background: radial-gradient(circle at center, #111827 0%, #000000 75%);
+      opacity: 1;
       transition: opacity 0.25s ease;
       z-index: 2;
       pointer-events: none;
@@ -91,8 +98,8 @@
       right: 48px;
       padding: 10px 20px;
       border-radius: 999px;
-      background: rgba(15, 23, 42, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(15, 23, 42, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.22);
       color: #ffffff;
       font-size: 20px;
       font-weight: 600;
@@ -127,6 +134,10 @@
 
   <script>
     (function () {
+      if (!window.cast || !cast.framework) {
+        return;
+      }
+
       const ASPECT_NAMESPACE = 'urn:x-cast:com.playbro.palli.aspect';
       const MODE_TO_OBJECT_FIT = {
         FIT: 'contain',
@@ -149,6 +160,8 @@
 
       const context = cast.framework.CastReceiverContext.getInstance();
       const playerManager = context.getPlayerManager();
+      const EventType = cast.framework.events.EventType;
+      const PlayerState = cast.framework.messages.PlayerState;
 
       function normalizeMode(raw) {
         if (typeof raw !== 'string') return 'FIT';
@@ -157,29 +170,40 @@
       }
 
       function showBadge(mode) {
-        badgeEl.textContent = MODE_LABELS[mode] || 'Fit';
-        badgeEl.classList.add('visible');
-        if (badgeTimer) clearTimeout(badgeTimer);
-        badgeTimer = setTimeout(function () {
-          badgeEl.classList.remove('visible');
-        }, 1500);
+        try {
+          badgeEl.textContent = MODE_LABELS[mode] || 'Fit';
+          badgeEl.classList.add('visible');
+          if (badgeTimer) clearTimeout(badgeTimer);
+          badgeTimer = setTimeout(function () {
+            badgeEl.classList.remove('visible');
+          }, 1500);
+        } catch (e) {
+          // Non-fatal UI error
+        }
       }
 
       function broadcastState(senderId) {
         try {
+          if (typeof context.isSystemReady === 'function' && !context.isSystemReady()) {
+            return;
+          }
           context.sendCustomMessage(ASPECT_NAMESPACE, senderId, {
             type: 'STATE',
             mode: currentMode
           });
         } catch (e) {
-          // Ignore if no sender is connected yet
+          // Ignore if no sender is connected or channel not ready yet
         }
       }
 
       function applyAspectMode(mode, showOsd, notifySenders) {
         const normalized = normalizeMode(mode);
         currentMode = normalized;
-        videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalized];
+        try {
+          videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalized];
+        } catch (e) {
+          // Keep playback unaffected
+        }
         if (showOsd) {
           showBadge(normalized);
         }
@@ -188,61 +212,94 @@
         }
       }
 
-      // Reset aspect ratio to FIT on every new media load
+      function syncOverlayWithState(state) {
+        try {
+          if (state === PlayerState.PLAYING || state === PlayerState.PAUSED) {
+            idleOverlay.classList.add('hidden');
+            spinnerEl.classList.remove('visible');
+          } else if (state === PlayerState.BUFFERING) {
+            idleOverlay.classList.add('hidden');
+            spinnerEl.classList.add('visible');
+          } else {
+            spinnerEl.classList.remove('visible');
+            idleOverlay.classList.remove('hidden');
+          }
+        } catch (e) {
+          // Non-fatal UI error
+        }
+      }
+
+      // Reset to FIT on every new load (or honor explicit customData.aspectRatio),
+      // and ALWAYS return loadRequestData so CAF never stalls.
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
-          applyAspectMode('FIT', false, true);
+          try {
+            const customRatio =
+              loadRequestData &&
+              loadRequestData.media &&
+              loadRequestData.media.customData &&
+              loadRequestData.media.customData.aspectRatio;
+            applyAspectMode(customRatio || 'FIT', false, true);
+          } catch (e) {
+            // Never block media loading
+          }
           return loadRequestData;
         }
       );
 
-      // Update idle & buffering UI cleanly
-      playerManager.addEventListener(
-        cast.framework.events.EventType.PLAYER_LOADING,
-        function () {
+      // Single source of truth for idle/buffering UI
+      playerManager.addEventListener(EventType.MEDIA_STATUS, function (event) {
+        const state = event && event.mediaStatus ? event.mediaStatus.playerState : PlayerState.IDLE;
+        syncOverlayWithState(state);
+      });
+
+      playerManager.addEventListener(EventType.PLAYER_LOADING, function () {
+        idleOverlay.classList.add('hidden');
+        spinnerEl.classList.add('visible');
+      });
+
+      playerManager.addEventListener(EventType.PLAYER_LOAD_COMPLETE, function () {
+        syncOverlayWithState(playerManager.getPlayerState());
+      });
+
+      playerManager.addEventListener(EventType.BUFFERING, function (event) {
+        if (event && event.isBuffering) {
           idleOverlay.classList.add('hidden');
           spinnerEl.classList.add('visible');
+        } else {
+          syncOverlayWithState(playerManager.getPlayerState());
         }
-      );
+      });
 
-      playerManager.addEventListener(
-        cast.framework.events.EventType.PLAYING,
-        function () {
-          idleOverlay.classList.add('hidden');
-          spinnerEl.classList.remove('visible');
-        }
-      );
+      playerManager.addEventListener(EventType.ERROR, function () {
+        spinnerEl.classList.remove('visible');
+        syncOverlayWithState(playerManager.getPlayerState());
+      });
 
-      playerManager.addEventListener(
-        cast.framework.events.EventType.PAUSE,
-        function () {
-          idleOverlay.classList.add('hidden');
-          spinnerEl.classList.remove('visible');
-        }
-      );
+      playerManager.addEventListener(EventType.REQUEST_STOP, function () {
+        spinnerEl.classList.remove('visible');
+        idleOverlay.classList.remove('hidden');
+        applyAspectMode('FIT', false, true);
+      });
 
-      playerManager.addEventListener(
-        cast.framework.events.EventType.BUFFERING,
+      playerManager.addEventListener(EventType.MEDIA_FINISHED, function () {
+        spinnerEl.classList.remove('visible');
+        idleOverlay.classList.remove('hidden');
+        applyAspectMode('FIT', false, true);
+      });
+
+      // Push current mode automatically when a sender connects or reconnects
+      context.addEventListener(
+        cast.framework.system.EventType.SENDER_CONNECTED,
         function (event) {
-          if (event && event.isBuffering) {
-            spinnerEl.classList.add('visible');
-          } else {
-            spinnerEl.classList.remove('visible');
+          if (event && event.senderId) {
+            broadcastState(event.senderId);
           }
         }
       );
 
-      playerManager.addEventListener(
-        cast.framework.events.EventType.MEDIA_FINISHED,
-        function () {
-          spinnerEl.classList.remove('visible');
-          idleOverlay.classList.remove('hidden');
-          applyAspectMode('FIT', false, true);
-        }
-      );
-
-      // Handle aspect ratio commands & reconnect sync from PlayerBro sender
+      // Handle SET_MODE and GET_STATE messages from PlayerBro sender
       context.addCustomMessageListener(ASPECT_NAMESPACE, function (event) {
         try {
           const data = typeof event.data === 'string'
