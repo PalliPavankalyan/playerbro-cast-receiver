@@ -2,9 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PlayerBro</title>
   <script src="//www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
     html, body {
       margin: 0;
       padding: 0;
@@ -27,6 +32,8 @@
       height: 100%;
       background: #000000;
       object-fit: contain;
+      transform-origin: center center;
+      transform: none;
     }
 
     #player::cue {
@@ -35,6 +42,136 @@
       font-size: 4.2vh;
       line-height: 1.35;
       text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+    }
+
+    #player.custom-subs::cue {
+      color: transparent !important;
+      background-color: transparent !important;
+      text-shadow: none !important;
+    }
+
+    #subtitle-overlay {
+      position: fixed;
+      left: 7vw;
+      right: 7vw;
+      bottom: 6.5vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      text-align: center;
+      transition: bottom 0.2s ease;
+      z-index: 3;
+      pointer-events: none;
+    }
+
+    #subtitle-overlay.hud-lifted {
+      bottom: 19vh;
+    }
+
+    .subtitle-line {
+      display: inline-block;
+      max-width: 100%;
+      padding: 0.6vh 1.4vw;
+      margin-top: 0.5vh;
+      border-radius: 0.8vh;
+      background-color: rgba(0, 0, 0, 0.74);
+      color: #ffffff;
+      font-size: 4.2vh;
+      line-height: 1.35;
+      text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+      white-space: pre-wrap;
+    }
+
+    #player-hud {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      padding: 5.5vh 5vw 5vh 5vw;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.48) 65%, rgba(0, 0, 0, 0) 100%);
+      opacity: 0;
+      transform: translateY(1.2vh);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    #player-hud.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    #hud-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.8vh;
+    }
+
+    #hud-left {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      max-width: 75%;
+    }
+
+    #hud-state-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.6vh 1.1vw;
+      margin-right: 1.2vw;
+      border-radius: 0.9vh;
+      background: rgba(59, 130, 246, 0.24);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      color: #93c5fd;
+      font-size: 2vh;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+    }
+
+    #hud-state-pill.live {
+      background: rgba(239, 68, 68, 0.26);
+      border-color: rgba(248, 113, 113, 0.6);
+      color: #fca5a5;
+    }
+
+    #hud-title {
+      font-size: 3.2vh;
+      font-weight: 600;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #hud-time {
+      font-size: 2.5vh;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.88);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+      margin-left: 1.5vw;
+    }
+
+    #hud-bar-track {
+      width: 100%;
+      height: 0.8vh;
+      min-height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.24);
+      overflow: hidden;
+    }
+
+    #hud-bar-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: #60a5fa;
+      transition: width 0.15s linear;
     }
 
     #idle-overlay {
@@ -59,32 +196,32 @@
     }
 
     #idle-title {
-      font-size: 48px;
+      font-size: 6.2vh;
       font-weight: 700;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.02em;
       margin: 0;
     }
 
     #idle-subtitle {
-      font-size: 20px;
-      color: rgba(255, 255, 255, 0.7);
-      margin-top: 10px;
+      font-size: 2.6vh;
+      color: rgba(255, 255, 255, 0.72);
+      margin-top: 1.4vh;
     }
 
     #buffering-spinner {
       position: fixed;
       top: 50%;
       left: 50%;
-      width: 56px;
-      height: 56px;
-      margin: -28px 0 0 -28px;
-      border: 4px solid rgba(255, 255, 255, 0.22);
+      width: 7vh;
+      height: 7vh;
+      margin: -3.5vh 0 0 -3.5vh;
+      border: 0.55vh solid rgba(255, 255, 255, 0.22);
       border-top-color: #ffffff;
       border-radius: 50%;
       animation: spin 0.85s linear infinite;
       opacity: 0;
       transition: opacity 0.2s ease;
-      z-index: 3;
+      z-index: 5;
       pointer-events: none;
     }
 
@@ -94,20 +231,20 @@
 
     #mode-badge {
       position: fixed;
-      top: 36px;
-      right: 48px;
-      padding: 10px 20px;
+      top: 5vh;
+      right: 5vw;
+      padding: 1.2vh 1.8vw;
       border-radius: 999px;
-      background: rgba(15, 23, 42, 0.84);
+      background: rgba(15, 23, 42, 0.86);
       border: 1px solid rgba(255, 255, 255, 0.22);
       color: #ffffff;
-      font-size: 20px;
+      font-size: 2.5vh;
       font-weight: 600;
-      letter-spacing: 0.3px;
+      letter-spacing: 0.02em;
       opacity: 0;
-      transform: translateY(-6px);
+      transform: translateY(-0.8vh);
       transition: opacity 0.2s ease, transform 0.2s ease;
-      z-index: 4;
+      z-index: 6;
       pointer-events: none;
     }
 
@@ -123,6 +260,20 @@
 </head>
 <body>
   <video id="player"></video>
+  <div id="subtitle-overlay"></div>
+
+  <div id="player-hud">
+    <div id="hud-top-row">
+      <div id="hud-left">
+        <div id="hud-state-pill">PLAYING</div>
+        <div id="hud-title">PlayerBro</div>
+      </div>
+      <div id="hud-time">0:00 / 0:00</div>
+    </div>
+    <div id="hud-bar-track">
+      <div id="hud-bar-fill"></div>
+    </div>
+  </div>
 
   <div id="idle-overlay">
     <h1 id="idle-title">PlayerBro</h1>
@@ -151,17 +302,37 @@
       };
 
       const videoEl = document.getElementById('player');
+      const subtitleOverlay = document.getElementById('subtitle-overlay');
+      const hudEl = document.getElementById('player-hud');
+      const hudStatePill = document.getElementById('hud-state-pill');
+      const hudTitle = document.getElementById('hud-title');
+      const hudTime = document.getElementById('hud-time');
+      const hudBarTrack = document.getElementById('hud-bar-track');
+      const hudBarFill = document.getElementById('hud-bar-fill');
       const idleOverlay = document.getElementById('idle-overlay');
+      const idleSubtitle = document.getElementById('idle-subtitle');
       const spinnerEl = document.getElementById('buffering-spinner');
       const badgeEl = document.getElementById('mode-badge');
 
       let currentMode = 'FIT';
+      let currentZoom = 1.0;
       let badgeTimer = null;
+      let hudHideTimer = null;
+      let hudVisible = false;
+      let lastTimeRenderMs = 0;
+
+      // Debounced + accumulated TV-remote seek state
+      let pendingSeekTargetSec = null;
+      let pendingSeekDeltaSec = 0;
+      let seekDispatchTimer = null;
+      let pendingSeekClearTimer = null;
+      let lastKeyActionMs = 0;
 
       const context = cast.framework.CastReceiverContext.getInstance();
       const playerManager = context.getPlayerManager();
       const EventType = cast.framework.events.EventType;
       const PlayerState = cast.framework.messages.PlayerState;
+      const StreamType = cast.framework.messages.StreamType;
 
       function normalizeMode(raw) {
         if (typeof raw !== 'string') return 'FIT';
@@ -169,17 +340,213 @@
         return Object.prototype.hasOwnProperty.call(MODE_TO_OBJECT_FIT, upper) ? upper : 'FIT';
       }
 
-      function showBadge(mode) {
+      function normalizeZoom(raw) {
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        if (!isFinite(num) || num <= 1.005) return 1.0;
+        const clamped = Math.min(1.5, Math.max(1.0, num));
+        return Math.round(clamped * 100) / 100;
+      }
+
+      function clearPendingSeek() {
+        pendingSeekTargetSec = null;
+        pendingSeekDeltaSec = 0;
+        if (seekDispatchTimer) {
+          clearTimeout(seekDispatchTimer);
+          seekDispatchTimer = null;
+        }
+        if (pendingSeekClearTimer) {
+          clearTimeout(pendingSeekClearTimer);
+          pendingSeekClearTimer = null;
+        }
+      }
+
+      function formatTime(sec) {
+        if (!isFinite(sec) || sec < 0) return '0:00';
+        const total = Math.floor(sec);
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        const sStr = s < 10 ? '0' + s : '' + s;
+        if (h > 0) {
+          const mStr = m < 10 ? '0' + m : '' + m;
+          return h + ':' + mStr + ':' + sStr;
+        }
+        return m + ':' + sStr;
+      }
+
+      function isLiveMedia() {
         try {
-          badgeEl.textContent = MODE_LABELS[mode] || 'Fit';
+          const info = playerManager.getMediaInformation();
+          if (info && info.streamType === StreamType.LIVE) return true;
+          const dur = playerManager.getDurationSec();
+          return !isFinite(dur) || dur <= 0;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function getMediaTitle() {
+        try {
+          const info = playerManager.getMediaInformation();
+          if (info && info.metadata && info.metadata.title) {
+            return String(info.metadata.title);
+          }
+        } catch (e) {}
+        return 'PlayerBro';
+      }
+
+      function updateHudContents(overridePosSec) {
+        try {
+          const state = playerManager.getPlayerState();
+          const live = isLiveMedia();
+          hudTitle.textContent = getMediaTitle();
+
+          if (live) {
+            hudStatePill.textContent = state === PlayerState.PAUSED ? 'PAUSED' : 'LIVE';
+            hudStatePill.classList.add('live');
+            hudTime.textContent = 'LIVE';
+            hudBarTrack.style.visibility = 'hidden';
+          } else {
+            hudStatePill.classList.remove('live');
+            if (state === PlayerState.PAUSED) {
+              hudStatePill.textContent = 'PAUSED';
+            } else if (state === PlayerState.BUFFERING) {
+              hudStatePill.textContent = 'BUFFERING';
+            } else {
+              hudStatePill.textContent = 'PLAYING';
+            }
+            const dur = playerManager.getDurationSec();
+            const rawPos = typeof overridePosSec === 'number'
+              ? overridePosSec
+              : (pendingSeekTargetSec !== null ? pendingSeekTargetSec : playerManager.getCurrentTimeSec());
+            const pos = isFinite(rawPos) && rawPos >= 0 ? rawPos : 0;
+            const safeDur = isFinite(dur) && dur > 0 ? dur : 0;
+            hudTime.textContent = formatTime(pos) + ' / ' + formatTime(safeDur);
+            hudBarTrack.style.visibility = 'visible';
+            const pct = safeDur > 0 ? Math.min(100, Math.max(0, (pos / safeDur) * 100)) : 0;
+            hudBarFill.style.width = pct.toFixed(1) + '%';
+          }
+        } catch (e) {}
+      }
+
+      function setHudVisible(visible, autoHideMs, overridePosSec) {
+        try {
+          if (hudHideTimer) {
+            clearTimeout(hudHideTimer);
+            hudHideTimer = null;
+          }
+          if (visible) {
+            updateHudContents(overridePosSec);
+            hudEl.classList.add('visible');
+            subtitleOverlay.classList.add('hud-lifted');
+            hudVisible = true;
+            if (autoHideMs && autoHideMs > 0) {
+              hudHideTimer = setTimeout(function () {
+                if (playerManager.getPlayerState() !== PlayerState.PAUSED) {
+                  setHudVisible(false, 0);
+                }
+              }, autoHideMs);
+            }
+          } else {
+            hudEl.classList.remove('visible');
+            subtitleOverlay.classList.remove('hud-lifted');
+            hudVisible = false;
+          }
+        } catch (e) {}
+      }
+
+      function stripVttTags(text) {
+        return String(text || '').replace(/<\/?[^>]+>/g, '').trim();
+      }
+
+      function clearCustomSubtitles() {
+        try {
+          videoEl.classList.remove('custom-subs');
+          while (subtitleOverlay.firstChild) {
+            subtitleOverlay.removeChild(subtitleOverlay.firstChild);
+          }
+        } catch (e) {}
+      }
+
+      function renderSafeSubtitles() {
+        try {
+          if (currentZoom <= 1.0) {
+            clearCustomSubtitles();
+            return;
+          }
+          const tracks = videoEl.textTracks;
+          if (!tracks || tracks.length === 0) {
+            clearCustomSubtitles();
+            return;
+          }
+
+          const lines = [];
+          let hasShowingTrack = false;
+          for (let i = 0; i < tracks.length; i++) {
+            const track = tracks[i];
+            if (track && track.mode === 'showing') {
+              hasShowingTrack = true;
+              const cues = track.activeCues;
+              if (cues && cues.length > 0) {
+                for (let j = 0; j < cues.length; j++) {
+                  const cueText = stripVttTags(cues[j] && cues[j].text);
+                  if (cueText) {
+                    lines.push(cueText);
+                  }
+                }
+              }
+            }
+          }
+
+          if (!hasShowingTrack) {
+            clearCustomSubtitles();
+            return;
+          }
+
+          videoEl.classList.add('custom-subs');
+          while (subtitleOverlay.firstChild) {
+            subtitleOverlay.removeChild(subtitleOverlay.firstChild);
+          }
+          for (let k = 0; k < lines.length; k++) {
+            const lineEl = document.createElement('div');
+            lineEl.className = 'subtitle-line';
+            lineEl.textContent = lines[k];
+            subtitleOverlay.appendChild(lineEl);
+          }
+        } catch (e) {
+          clearCustomSubtitles();
+        }
+      }
+
+      function bindTextTrackListeners() {
+        try {
+          const tracks = videoEl.textTracks;
+          if (!tracks) return;
+          for (let i = 0; i < tracks.length; i++) {
+            const track = tracks[i];
+            if (track && !track.__pbBound) {
+              track.__pbBound = true;
+              track.addEventListener('cuechange', renderSafeSubtitles);
+            }
+          }
+          renderSafeSubtitles();
+        } catch (e) {}
+      }
+
+      if (videoEl.textTracks && typeof videoEl.textTracks.addEventListener === 'function') {
+        videoEl.textTracks.addEventListener('addtrack', bindTextTrackListeners);
+        videoEl.textTracks.addEventListener('change', bindTextTrackListeners);
+      }
+
+      function showBadge(label) {
+        try {
+          badgeEl.textContent = label;
           badgeEl.classList.add('visible');
           if (badgeTimer) clearTimeout(badgeTimer);
           badgeTimer = setTimeout(function () {
             badgeEl.classList.remove('visible');
           }, 1500);
-        } catch (e) {
-          // Non-fatal UI error
-        }
+        } catch (e) {}
       }
 
       function broadcastState(senderId) {
@@ -189,24 +556,36 @@
           }
           context.sendCustomMessage(ASPECT_NAMESPACE, senderId, {
             type: 'STATE',
-            mode: currentMode
+            mode: currentMode,
+            zoom: currentZoom
           });
-        } catch (e) {
-          // Ignore if no sender is connected or channel not ready yet
-        }
+        } catch (e) {}
       }
 
-      function applyAspectMode(mode, showOsd, notifySenders) {
-        const normalized = normalizeMode(mode);
-        currentMode = normalized;
+      function applyAspectState(mode, zoom, showOsd, notifySenders) {
+        const normalizedZoom = normalizeZoom(zoom);
+        const normalizedMode = normalizedZoom > 1.0 ? 'FIT' : normalizeMode(mode);
+
+        currentMode = normalizedMode;
+        currentZoom = normalizedZoom;
+
         try {
-          videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalized];
-        } catch (e) {
-          // Keep playback unaffected
-        }
+          videoEl.style.objectFit = MODE_TO_OBJECT_FIT[normalizedMode];
+          videoEl.style.transform = normalizedZoom > 1.0
+            ? 'scale(' + normalizedZoom.toFixed(2) + ')'
+            : 'none';
+        } catch (e) {}
+
+        bindTextTrackListeners();
+
         if (showOsd) {
-          showBadge(normalized);
+          const pct = Math.round(normalizedZoom * 100);
+          const label = normalizedZoom > 1.0
+            ? 'Zoom ' + pct + '%'
+            : (MODE_LABELS[normalizedMode] || 'Fit');
+          showBadge(label);
         }
+
         if (notifySenders) {
           broadcastState(undefined);
         }
@@ -214,33 +593,125 @@
 
       function syncOverlayWithState(state) {
         try {
-          if (state === PlayerState.PLAYING || state === PlayerState.PAUSED) {
+          if (state === PlayerState.PLAYING) {
             idleOverlay.classList.add('hidden');
             spinnerEl.classList.remove('visible');
+            if (hudVisible) {
+              setHudVisible(true, 2600);
+            }
+          } else if (state === PlayerState.PAUSED) {
+            idleOverlay.classList.add('hidden');
+            spinnerEl.classList.remove('visible');
+            setHudVisible(true, 0);
           } else if (state === PlayerState.BUFFERING) {
             idleOverlay.classList.add('hidden');
             spinnerEl.classList.add('visible');
+            if (hudVisible) {
+              updateHudContents();
+            }
           } else {
             spinnerEl.classList.remove('visible');
+            setHudVisible(false, 0);
             idleOverlay.classList.remove('hidden');
+            clearCustomSubtitles();
           }
-        } catch (e) {
-          // Non-fatal UI error
-        }
+        } catch (e) {}
       }
 
-      // Reset to FIT on every new load (or honor explicit customData.aspectRatio),
+      // TV Remote DPAD handling with debounced + accumulated seek
+      function seekByDelta(deltaSec) {
+        try {
+          if (isLiveMedia()) {
+            setHudVisible(true, 2500);
+            return;
+          }
+          const state = playerManager.getPlayerState();
+          if (state !== PlayerState.PLAYING && state !== PlayerState.PAUSED && state !== PlayerState.BUFFERING) {
+            return;
+          }
+          const dur = playerManager.getDurationSec();
+          if (!isFinite(dur) || dur <= 0) return;
+
+          const base = pendingSeekTargetSec !== null
+            ? pendingSeekTargetSec
+            : playerManager.getCurrentTimeSec();
+          const safeBase = isFinite(base) ? base : 0;
+          const target = Math.min(Math.max(0, safeBase + deltaSec), Math.max(0, dur - 0.5));
+
+          pendingSeekTargetSec = target;
+          pendingSeekDeltaSec += deltaSec;
+
+          const sign = pendingSeekDeltaSec > 0 ? '+' : '';
+          showBadge(sign + pendingSeekDeltaSec + 's');
+          setHudVisible(true, 3000, target);
+
+          if (seekDispatchTimer) clearTimeout(seekDispatchTimer);
+          seekDispatchTimer = setTimeout(function () {
+            seekDispatchTimer = null;
+            const dispatchTarget = pendingSeekTargetSec;
+            if (dispatchTarget !== null && typeof playerManager.seek === 'function') {
+              try {
+                playerManager.seek(dispatchTarget);
+              } catch (e) {}
+            }
+          }, 180);
+
+          if (pendingSeekClearTimer) clearTimeout(pendingSeekClearTimer);
+          pendingSeekClearTimer = setTimeout(function () {
+            pendingSeekTargetSec = null;
+            pendingSeekDeltaSec = 0;
+          }, 1000);
+        } catch (e) {}
+      }
+
+      document.addEventListener('keydown', function (event) {
+        try {
+          const key = event.key;
+          const code = event.keyCode;
+          const now = Date.now();
+
+          if (key === 'Enter' || key === ' ' || code === 13 || code === 32) {
+            if (now - lastKeyActionMs < 200) return;
+            lastKeyActionMs = now;
+            event.preventDefault();
+            const state = playerManager.getPlayerState();
+            if (state === PlayerState.PLAYING) {
+              playerManager.pause();
+            } else if (state === PlayerState.PAUSED) {
+              playerManager.play();
+              setHudVisible(true, 2500);
+            }
+          } else if (key === 'ArrowRight' || code === 39) {
+            event.preventDefault();
+            seekByDelta(10);
+          } else if (key === 'ArrowLeft' || code === 37) {
+            event.preventDefault();
+            seekByDelta(-10);
+          } else if (key === 'ArrowUp' || key === 'ArrowDown' || code === 38 || code === 40) {
+            event.preventDefault();
+            const state = playerManager.getPlayerState();
+            if (state === PlayerState.PLAYING || state === PlayerState.PAUSED) {
+              setHudVisible(true, 3000);
+            }
+          }
+        } catch (e) {}
+      });
+
+      // Reset to FIT + 1.0x on new loads (or honor customData.aspectRatio / aspectZoom),
       // and ALWAYS return loadRequestData so CAF never stalls.
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
           try {
-            const customRatio =
+            idleSubtitle.textContent = 'Ready to cast';
+            clearPendingSeek();
+            const customData =
               loadRequestData &&
               loadRequestData.media &&
-              loadRequestData.media.customData &&
-              loadRequestData.media.customData.aspectRatio;
-            applyAspectMode(customRatio || 'FIT', false, true);
+              loadRequestData.media.customData;
+            const customRatio = customData && customData.aspectRatio;
+            const customZoom = customData && customData.aspectZoom;
+            applyAspectState(customRatio || 'FIT', customZoom != null ? customZoom : 1.0, false, true);
           } catch (e) {
             // Never block media loading
           }
@@ -248,7 +719,6 @@
         }
       );
 
-      // Single source of truth for idle/buffering UI
       playerManager.addEventListener(EventType.MEDIA_STATUS, function (event) {
         const state = event && event.mediaStatus ? event.mediaStatus.playerState : PlayerState.IDLE;
         syncOverlayWithState(state);
@@ -260,7 +730,54 @@
       });
 
       playerManager.addEventListener(EventType.PLAYER_LOAD_COMPLETE, function () {
+        bindTextTrackListeners();
         syncOverlayWithState(playerManager.getPlayerState());
+        setHudVisible(true, 3000);
+      });
+
+      playerManager.addEventListener(EventType.PLAYING, function () {
+        syncOverlayWithState(PlayerState.PLAYING);
+      });
+
+      playerManager.addEventListener(EventType.PAUSE, function () {
+        syncOverlayWithState(PlayerState.PAUSED);
+      });
+
+      playerManager.addEventListener(EventType.SEEKING, function () {
+        setHudVisible(true, 3000);
+      });
+
+      playerManager.addEventListener(EventType.SEEKED, function () {
+        if (!seekDispatchTimer) {
+          pendingSeekTargetSec = null;
+          pendingSeekDeltaSec = 0;
+        }
+        if (hudVisible) {
+          setHudVisible(true, 2600);
+        }
+      });
+
+      playerManager.addEventListener(EventType.RATE_CHANGE, function (event) {
+        try {
+          const rate = event && typeof event.playbackRate === 'number'
+            ? event.playbackRate
+            : videoEl.playbackRate;
+          if (isFinite(rate) && rate > 0) {
+            showBadge(rate.toFixed(2).replace(/\.00$/, '') + 'x');
+          }
+        } catch (e) {}
+      });
+
+      playerManager.addEventListener(EventType.TIME_UPDATE, function () {
+        if (!hudVisible) return;
+        const now = Date.now();
+        if (now - lastTimeRenderMs < 250) return;
+        lastTimeRenderMs = now;
+        updateHudContents();
+      });
+
+      playerManager.addEventListener(EventType.TRACKS_CHANGED, function () {
+        bindTextTrackListeners();
       });
 
       playerManager.addEventListener(EventType.BUFFERING, function (event) {
@@ -273,23 +790,31 @@
       });
 
       playerManager.addEventListener(EventType.ERROR, function () {
+        clearPendingSeek();
         spinnerEl.classList.remove('visible');
+        setHudVisible(false, 0);
+        idleSubtitle.textContent = 'Unable to play media';
         syncOverlayWithState(playerManager.getPlayerState());
       });
 
       playerManager.addEventListener(EventType.REQUEST_STOP, function () {
+        clearPendingSeek();
         spinnerEl.classList.remove('visible');
+        setHudVisible(false, 0);
+        idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
-        applyAspectMode('FIT', false, true);
+        applyAspectState('FIT', 1.0, false, true);
       });
 
       playerManager.addEventListener(EventType.MEDIA_FINISHED, function () {
+        clearPendingSeek();
         spinnerEl.classList.remove('visible');
+        setHudVisible(false, 0);
+        idleSubtitle.textContent = 'Ready to cast';
         idleOverlay.classList.remove('hidden');
-        applyAspectMode('FIT', false, true);
+        applyAspectState('FIT', 1.0, false, true);
       });
 
-      // Push current mode automatically when a sender connects or reconnects
       context.addEventListener(
         cast.framework.system.EventType.SENDER_CONNECTED,
         function (event) {
@@ -299,7 +824,6 @@
         }
       );
 
-      // Handle SET_MODE and GET_STATE messages from PlayerBro sender
       context.addCustomMessageListener(ASPECT_NAMESPACE, function (event) {
         try {
           const data = typeof event.data === 'string'
@@ -307,21 +831,26 @@
             : (event.data || {});
 
           if (data.type === 'SET_MODE') {
-            applyAspectMode(data.mode, true, true);
+            applyAspectState(data.mode, data.zoom != null ? data.zoom : 1.0, true, true);
+          } else if (data.type === 'SET_ZOOM') {
+            const z = normalizeZoom(data.zoom);
+            applyAspectState(z > 1.0 ? 'FIT' : currentMode, z, true, true);
           } else if (data.type === 'GET_STATE') {
             broadcastState(event.senderId);
           }
-        } catch (e) {
-          // Ignore malformed payloads
-        }
+        } catch (e) {}
       });
 
       const options = new cast.framework.CastReceiverOptions();
       options.mediaElement = videoEl;
+      options.supportedCommands = cast.framework.messages.Command.ALL_BASIC_MEDIA;
       options.customNamespaces = {};
       options.customNamespaces[ASPECT_NAMESPACE] = cast.framework.system.MessageType.JSON;
 
       context.start(options);
+      try {
+        window.focus();
+      } catch (e) {}
     })();
   </script>
 </body>
